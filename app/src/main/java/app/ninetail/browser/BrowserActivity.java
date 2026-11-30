@@ -659,6 +659,7 @@ public final class BrowserActivity extends ComponentActivity {
         );
         panel.setAddListener(track -> addTrackToVelunePlaylist(track, panel));
         panel.setPlaylistListener(name -> showPlaylistTracks(name));
+        panel.setQueueListener((tracks, index) -> startMusicPlayback(tracks, index));
         panel.setCreatePlaylistListener(() -> createPlaylistForPanel(panel));
         panel.setPlayPauseListener(() ->
             NineTailVeluneBridge.toggle(this, error ->
@@ -890,20 +891,8 @@ public final class BrowserActivity extends ComponentActivity {
 
     private void showPlaylistTracks(String name) {
         NineTailVeluneBridge.loadPlaylistTracks(this, name, tracks -> mainHandler.post(() -> {
-            if (tracks.isEmpty()) {
-                new AlertDialog.Builder(this).setTitle(name)
-                    .setMessage("This playlist is empty.")
-                    .setPositiveButton("OK", null).show();
-                return;
-            }
-            String[] labels = new String[tracks.size()];
-            for (int i = 0; i < tracks.size(); i++) {
-                VeluneTrack track = tracks.get(i);
-                labels[i] = track.getTitle() + " — " + track.getSubtitle();
-            }
-            new AlertDialog.Builder(this).setTitle(name).setItems(labels, (dialog, which) ->
-                startMusicPlayback(tracks, which)
-            ).setNegativeButton("Close", null).show();
+            VeluneMusicPanelView panel = musicPanel;
+            if (panel != null) panel.showPlaylistDetails(name, tracks);
         }), error -> mainHandler.post(() ->
             Toast.makeText(this, error, Toast.LENGTH_LONG).show()
         ));
