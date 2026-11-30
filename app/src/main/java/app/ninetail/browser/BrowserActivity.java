@@ -692,6 +692,7 @@ public final class BrowserActivity extends ComponentActivity {
         params.setMargins(dp(8), dp(8), dp(8), dp(8));
         content.addView(panel, params);
         musicPanelExpanded = true;
+        sendMusicAction(app.ninetail.browser.music.NineTailMusicService.ACTION_QUERY_STATE);
     }
 
     private void sendMusicAction(String action) {
