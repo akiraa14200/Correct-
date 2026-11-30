@@ -104,8 +104,8 @@ public final class BrowserActivity extends ComponentActivity {
                     "SONG"
                 ));
             }
-            musicPanel.updatePlaybackPending(intent.getBooleanExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_PENDING, false));
             musicPanel.updatePlaying(intent.getBooleanExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_IS_PLAYING, false));
+            musicPanel.updatePlaybackPending(intent.getBooleanExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_PENDING, false));
             String error = intent.getStringExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_ERROR);
             if (error != null && !error.isEmpty()) musicPanel.updatePlaybackError(error);
         }
@@ -660,8 +660,6 @@ public final class BrowserActivity extends ComponentActivity {
                 startMusicPlayback(one, 0);
             }
             panel.updateCurrentTrack(track);
-            panel.updatePlaybackPending(true);
-            panel.updatePlaying(false);
         });
         panel.setLikeListener( track -> {
             VeluneMusicSearch.Item item = new VeluneMusicSearch.Item(
