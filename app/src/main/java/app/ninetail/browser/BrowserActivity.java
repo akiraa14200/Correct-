@@ -612,9 +612,18 @@ public final class BrowserActivity extends ComponentActivity {
         panel.setTag("nine_tail_music_panel");
         panel.updateLiked(readLikedTracks());
         panel.updatePlaylists(readPlaylistNames());
+        NineTailVeluneBridge.setPlaybackListener(state -> mainHandler.post(() -> {
+            if (musicPanel != panel) return;
+            if (state.getTrack() != null) panel.updateCurrentTrack(state.getTrack());
+            if (state.isBuffering()) panel.updatePlaybackPending(true);
+            else panel.updatePlaying(state.isPlaying());
+        }));
         panel.setCloseListener( () -> {
             content.removeView(panel);
-            if (musicPanel == panel) musicPanel = null;
+            if (musicPanel == panel) {
+                musicPanel = null;
+                NineTailVeluneBridge.setPlaybackListener(null);
+            }
             musicPanelExpanded = false;
         });
         panel.setSearchListener(term -> {
@@ -641,6 +650,7 @@ public final class BrowserActivity extends ComponentActivity {
             if (index >= 0) startMusicPlayback(lastMusicResults, index);
             else startMusicPlayback(java.util.Collections.singletonList(track), 0);
             panel.updateCurrentTrack(track);
+            panel.updatePlaybackPending(true);
         });
         panel.setLikeListener( track -> {
             VeluneMusicSearch.Item item = new VeluneMusicSearch.Item(
