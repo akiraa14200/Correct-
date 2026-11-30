@@ -17,7 +17,6 @@ import com.nikhil.yt.innertube.models.SongItem
 import com.nikhil.yt.db.MusicDatabase
 import com.nikhil.yt.db.entities.PlaylistEntity
 import com.nikhil.yt.models.toMediaMetadata
-import com.nikhil.yt.extensions.toMediaItem
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
