@@ -1,0 +1,135 @@
+/*
+ * 9tail integration bridge for Velune's original InnerTube search and Media3 service.
+ * Upstream implementation: https://github.com/nikhilvishwakarma00/Velune
+ * Licensed under GPL-3.0; retain the upstream license and attribution.
+ */
+package app.ninetail.browser
+
+import android.content.ComponentName
+import android.content.Context
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.MoreExecutors
+import com.nikhil.yt.extensions.toMediaItem
+import com.nikhil.yt.innertube.YouTube
+import com.nikhil.yt.innertube.models.SongItem
+import com.nikhil.yt.playback.MusicService
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
+import java.util.function.Consumer
+
+/**
+ * Uses Velune's own InnerTube client/auth state, SongItem conversion and MediaLibraryService.
+ * No duplicate client version, cookie, visitor-data or PoToken is created here.
+ */
+object NineTailVeluneBridge {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mediaItems = ConcurrentHashMap<String, androidx.media3.common.MediaItem>()
+    @Volatile private var controller: MediaController? = null
+    @Volatile private var controllerContext: Context? = null
+
+    @JvmStatic
+    fun search(
+        context: Context,
+        query: String,
+        onResult: Consumer<List<VeluneTrack>>,
+        onError: Consumer<String>
+    ) {
+        scope.launch {
+            try {
+                val page = YouTube.searchSummary(query).getOrThrow()
+                val songs = page.summaries.flatMap { it.items }.filterIsInstance<SongItem>()
+                    .distinctBy { it.id }.take(40)
+                val display = songs.map { song ->
+                    mediaItems[song.id] = song.toMediaItem()
+                    VeluneTrack(
+                        song.id,
+                        song.title,
+                        song.artists.joinToString(" • ") { it.name },
+                        song.thumbnail,
+                        "SONG"
+                    )
+                }
+                onResult.accept(display)
+            } catch (error: Throwable) {
+                onError.accept(error.message?.takeIf { it.isNotBlank() } ?: error.javaClass.simpleName)
+            }
+        }
+    }
+
+    @JvmStatic
+    fun play(
+        context: Context,
+        tracks: List<VeluneTrack>,
+        selectedIndex: Int,
+        onError: Consumer<String>
+    ) {
+        val items = tracks.mapNotNull { mediaItems[it.id] }
+        if (items.isEmpty()) {
+            onError.accept("Search for the song again before playing it.")
+            return
+        }
+        val targetId = tracks.getOrNull(selectedIndex)?.id
+        val startIndex = items.indexOfFirst { it.mediaId == targetId }.coerceAtLeast(0)
+        val appContext = context.applicationContext
+        val existing = controller
+        if (existing != null && controllerContext === appContext) {
+            startQueue(existing, items, startIndex, onError)
+            return
+        }
+
+        val token = SessionToken(appContext, ComponentName(appContext, MusicService::class.java))
+        val future = MediaController.Builder(appContext, token).buildAsync()
+        future.addListener({
+            try {
+                val connected = future.get()
+                controller = connected
+                controllerContext = appContext
+                startQueue(connected, items, startIndex, onError)
+            } catch (error: Throwable) {
+                onError.accept(error.cause?.message ?: error.message ?: "Could not connect to the music player.")
+            }
+        }, MoreExecutors.directExecutor())
+    }
+
+    private fun startQueue(
+        player: MediaController,
+        items: List<androidx.media3.common.MediaItem>,
+        startIndex: Int,
+        onError: Consumer<String>
+    ) {
+        try {
+            player.setMediaItems(items, startIndex, 0L)
+            player.prepare()
+            player.play()
+        } catch (error: Throwable) {
+            onError.accept(error.message ?: "Could not start playback.")
+        }
+    }
+
+    @JvmStatic
+    fun toggle(context: Context, onError: Consumer<String>) {
+        val player = controller
+        if (player != null) {
+            if (player.isPlaying) player.pause() else player.play()
+        } else {
+            onError.accept("Play a song first.")
+        }
+    }
+
+    @JvmStatic fun next() { controller?.seekToNextMediaItem(); controller?.play() }
+    @JvmStatic fun previous() { controller?.seekToPreviousMediaItem(); controller?.play() }
+    @JvmStatic fun shuffle() { controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled } }
+    @JvmStatic fun cycleRepeat() {
+        controller?.let {
+            it.repeatMode = when (it.repeatMode) {
+                androidx.media3.common.Player.REPEAT_MODE_OFF -> androidx.media3.common.Player.REPEAT_MODE_ALL
+                androidx.media3.common.Player.REPEAT_MODE_ALL -> androidx.media3.common.Player.REPEAT_MODE_ONE
+                else -> androidx.media3.common.Player.REPEAT_MODE_OFF
+            }
+        }
+    }
+}
