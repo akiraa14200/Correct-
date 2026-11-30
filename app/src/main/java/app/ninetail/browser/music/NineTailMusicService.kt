@@ -74,12 +74,12 @@ class NineTailMusicService : MediaSessionService() {
                 val request = chain.request()
                 val url = request.url.toString()
                 val resolvedClient = streamClientByUrl[url]
-                val client = resolvedClient?.name ?: request.url.queryParameter("c").orEmpty()
+                val rawClient = resolvedClient?.name ?: request.url.queryParameter("c").orEmpty()
+                val client = rawClient.takeIf { it in setOf("ANDROID_VR", "ANDROID", "ANDROID_MUSIC", "IOS", "IOS_MUSIC", "WEB", "WEB_REMIX", "MWEB", "TVHTML5") } ?: "ANDROID_VR"
+                val userAgent = resolvedClient?.userAgent ?: runCatching { StreamClientUtils.resolveUserAgent(client) }.getOrDefault(ANDROID_VR_UA)
                 val builder = request.newBuilder()
-                builder.header(
-                    "User-Agent",
-                    resolvedClient?.userAgent ?: StreamClientUtils.resolveUserAgent(client)
-                )
+                builder.header("User-Agent", userAgent)
+                builder.header("Accept", "*/*")
                 val originReferer = StreamClientUtils.resolveOriginReferer(client)
                 originReferer.origin?.let { builder.header("Origin", it) }
                 originReferer.referer?.let { builder.header("Referer", it) }
@@ -142,6 +142,7 @@ class NineTailMusicService : MediaSessionService() {
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 Log.e(TAG, "Media3 playback failed: ${error.errorCodeName}", error)
                 mainHandler.post {
+                    publishPlaybackState(error = error.errorCodeName)
                     Toast.makeText(
                         this@NineTailMusicService,
                         "Audio stream failed: ${error.errorCodeName}",
@@ -150,8 +151,27 @@ class NineTailMusicService : MediaSessionService() {
                 }
             }
 
+            override fun onIsPlayingChanged(isPlaying: Boolean) {
+                publishPlaybackState()
+            }
+
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                publishPlaybackState()
+            }
+
             override fun onPlaybackStateChanged(playbackState: Int) {
                 Log.i(TAG, "Media3 playback state=$playbackState isPlaying=${player.isPlaying}")
+                publishPlaybackState()
+                if (playbackState == Player.STATE_ENDED) {
+                    val hasNext = synchronized(queue) {
+                        when {
+                            queueIndex + 1 < queue.size -> { queueIndex++; true }
+                            player.repeatMode == Player.REPEAT_MODE_ALL && queue.isNotEmpty() -> { queueIndex = 0; true }
+                            else -> false
+                        }
+                    }
+                    if (hasNext) playCurrent()
+                }
             }
         })
     }
@@ -171,7 +191,8 @@ class NineTailMusicService : MediaSessionService() {
                     queueIndex = intent.getIntExtra(EXTRA_INDEX, 0)
                         .coerceIn(0, (queue.size - 1).coerceAtLeast(0))
                 }
-                playCurrent()
+                if (synchronized(queue) { queue.isEmpty() }) showPlaybackError("No playable songs were found in this queue.")
+                else playCurrent()
             }
             ACTION_NEXT -> synchronized(queue) {
                 if (queueIndex + 1 < queue.size) {
@@ -196,7 +217,8 @@ class NineTailMusicService : MediaSessionService() {
                 }
             }
             ACTION_TOGGLE -> if (::player.isInitialized) {
-                if (player.isPlaying) player.pause() else player.play()
+                if (player.currentMediaItem == null) showPlaybackError("Choose a song before pressing play.")
+                else if (player.isPlaying) player.pause() else player.play()
             }
             ACTION_STOP -> {
                 if (::player.isInitialized) player.stop()
@@ -218,6 +240,7 @@ class NineTailMusicService : MediaSessionService() {
 
         val token = ++requestToken
         player.pause()
+        publishPlaybackState(pending = true, item = item)
         resolver.execute {
             try {
                 val resolved = resolveAudio(videoId)
@@ -241,6 +264,7 @@ class NineTailMusicService : MediaSessionService() {
                     player.prepare()
                     player.playWhenReady = true
                     player.play()
+                    publishPlaybackState(pending = true, item = item)
                     Log.i(TAG, "Prepared $videoId via ${resolved.clientName}, itag=${resolved.itag}")
                 }
             } catch (failure: Exception) {
@@ -259,7 +283,31 @@ class NineTailMusicService : MediaSessionService() {
     }
 
     private fun showPlaybackError(message: String) {
+        publishPlaybackState(error = message)
         Toast.makeText(this, "Couldn't play this track: $message", Toast.LENGTH_LONG).show()
+    }
+
+    private fun publishPlaybackState(error: String? = null, pending: Boolean = false, item: JSONObject? = null) {
+        if (!::player.isInitialized) return
+        val metadata = player.currentMediaItem?.mediaMetadata
+        val title = item?.optString("title")?.takeIf { !it.isNullOrBlank() }
+            ?: metadata?.title?.toString().orEmpty()
+        val artist = item?.optString("artist")?.takeIf { !it.isNullOrBlank() }
+            ?: metadata?.artist?.toString().orEmpty()
+        val artwork = item?.optString("thumbnail")?.takeIf { it.startsWith("http") }
+            ?: metadata?.artworkUri?.toString().orEmpty()
+        val id = item?.optString("id")?.takeIf { !it.isNullOrBlank() }
+            ?: player.currentMediaItem?.mediaId.orEmpty()
+        val buffering = pending || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+        sendBroadcast(Intent(ACTION_STATE_CHANGED).setPackage(packageName).apply {
+            putExtra(EXTRA_TRACK_ID, id)
+            putExtra(EXTRA_TITLE, title)
+            putExtra(EXTRA_ARTIST, artist)
+            putExtra(EXTRA_ARTWORK, artwork)
+            putExtra(EXTRA_IS_PLAYING, player.isPlaying)
+            putExtra(EXTRA_PENDING, buffering)
+            putExtra(EXTRA_ERROR, error.orEmpty())
+        })
     }
 
     private data class ResolvedStream(
@@ -315,10 +363,20 @@ class NineTailMusicService : MediaSessionService() {
             ).getOrThrow()
         }
 
-        val clientName = Uri.parse(playback.streamUrl)
-            .getQueryParameter("c")
-            ?.takeIf { it.isNotBlank() }
-            ?: "Velune"
+        val rawClient = Uri.parse(playback.streamUrl).getQueryParameter("c").orEmpty()
+        val clientName = rawClient.takeIf { it in setOf("ANDROID_VR", "ANDROID", "ANDROID_MUSIC", "IOS", "IOS_MUSIC", "WEB", "WEB_REMIX", "MWEB", "TVHTML5") } ?: "ANDROID_VR"
+        val resolvedUserAgent = runCatching { StreamClientUtils.resolveUserAgent(clientName) }.getOrDefault(ANDROID_VR_UA)
+        streamClientByUrl[playback.streamUrl] = StreamClient(
+            name = clientName,
+            version = "1.37",
+            id = "28",
+            userAgent = resolvedUserAgent,
+            osName = "Android",
+            osVersion = "12",
+            deviceMake = "Oculus",
+            deviceModel = "Quest 3",
+            androidSdkVersion = "32"
+        )
         Log.i(
             TAG,
             "Velune resolved video=${videoId} client=${clientName} itag=${playback.format.itag} " +
@@ -662,6 +720,7 @@ class NineTailMusicService : MediaSessionService() {
         session = null
         if (::player.isInitialized) player.release()
         resolver.shutdownNow()
+        streamClientByUrl.clear()
         super.onDestroy()
     }
 
@@ -673,8 +732,16 @@ class NineTailMusicService : MediaSessionService() {
         const val ACTION_REPEAT = "app.ninetail.music.REPEAT"
         const val ACTION_TOGGLE = "app.ninetail.music.TOGGLE"
         const val ACTION_STOP = "app.ninetail.music.STOP"
+        const val ACTION_STATE_CHANGED = "app.ninetail.music.STATE_CHANGED"
         const val EXTRA_QUEUE = "queue_json"
         const val EXTRA_INDEX = "queue_index"
+        const val EXTRA_TRACK_ID = "track_id"
+        const val EXTRA_TITLE = "track_title"
+        const val EXTRA_ARTIST = "track_artist"
+        const val EXTRA_ARTWORK = "track_artwork"
+        const val EXTRA_IS_PLAYING = "is_playing"
+        const val EXTRA_PENDING = "playback_pending"
+        const val EXTRA_ERROR = "playback_error"
 
         private const val TAG = "NineTailMusic"
         private const val NOTIFICATION_ID = 9107
