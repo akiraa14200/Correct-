@@ -285,7 +285,7 @@ class NineTailMusicService : MediaSessionService() {
                     player.prepare()
                     player.playWhenReady = true
                     player.play()
-                    publishPlaybackState(pending = true, item = item)
+                    publishPlaybackState(item = item)
                     Log.i(TAG, "Prepared $videoId via ${resolved.clientName}, itag=${resolved.itag}")
                 }
             } catch (failure: Exception) {
