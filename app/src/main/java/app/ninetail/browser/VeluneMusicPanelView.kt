@@ -43,6 +43,7 @@ fun interface VeluneSearchListener { fun onSearch(query: String) }
 fun interface VeluneTrackListener { fun onTrack(track: VeluneTrack) }
 fun interface VeluneActionListener { fun onAction() }
 fun interface VelunePlaylistListener { fun onPlaylist(name: String) }
+fun interface VeluneQueueListener { fun onQueue(tracks: List<VeluneTrack>, startIndex: Int) }
 
 class VeluneMusicPanelView(context: Context) : AbstractComposeView(context) {
     var searchListener: VeluneSearchListener? = null
@@ -52,6 +53,7 @@ class VeluneMusicPanelView(context: Context) : AbstractComposeView(context) {
     var playPauseListener: VeluneActionListener? = null
     var closeListener: VeluneActionListener? = null
     var playlistListener: VelunePlaylistListener? = null
+    var queueListener: VeluneQueueListener? = null
     var createPlaylistListener: VeluneActionListener? = null
     var shuffleListener: VeluneActionListener? = null
     var repeatListener: VeluneActionListener? = null
@@ -61,6 +63,8 @@ class VeluneMusicPanelView(context: Context) : AbstractComposeView(context) {
     private var results by mutableStateOf<List<VeluneTrack>>(emptyList())
     private var liked by mutableStateOf<List<VeluneTrack>>(emptyList())
     private var playlists by mutableStateOf<List<String>>(emptyList())
+    private var openedPlaylist by mutableStateOf<String?>(null)
+    private var openedPlaylistTracks by mutableStateOf<List<VeluneTrack>>(emptyList())
     private var currentTrack by mutableStateOf<VeluneTrack?>(null)
     private var isPlaying by mutableStateOf(false)
     private var playbackPending by mutableStateOf(false)
@@ -73,6 +77,8 @@ class VeluneMusicPanelView(context: Context) : AbstractComposeView(context) {
     fun updateResults(value: List<VeluneTrack>) { results = value; loading = false; errorText = "" }
     fun updateLiked(value: List<VeluneTrack>) { liked = value }
     fun updatePlaylists(value: List<String>) { playlists = value }
+    fun showPlaylistDetails(name: String, tracks: List<VeluneTrack>) { openedPlaylist = name; openedPlaylistTracks = tracks; activeTab = 3 }
+    fun closePlaylistDetails() { openedPlaylist = null; openedPlaylistTracks = emptyList() }
     fun updateCurrentTrack(value: VeluneTrack?) { currentTrack = value }
     fun updatePlaying(value: Boolean) { isPlaying = value; playbackPending = false; if (value) playbackError = "" }
     fun updatePlaybackPending(value: Boolean) { playbackPending = value; if (value) playbackError = "" }
@@ -170,12 +176,30 @@ class VeluneMusicPanelView(context: Context) : AbstractComposeView(context) {
                             onAdd = { addListener?.onTrack(it) },
                             accent = accent, text = text, muted = muted, surface = surface, raised = raised
                         )
-                        else -> PlaylistScreen(
-                            Modifier.weight(1f).fillMaxWidth(), playlists,
-                            onOpen = { playlistListener?.onPlaylist(it) },
-                            onCreate = { createPlaylistListener?.onAction() },
-                            accent = accent, text = text, muted = muted, surface = surface, raised = raised
-                        )
+                        else -> {
+                            val playlistName = openedPlaylist
+                            if (playlistName == null) {
+                                PlaylistScreen(
+                                    Modifier.weight(1f).fillMaxWidth(), playlists,
+                                    onOpen = { playlistListener?.onPlaylist(it) },
+                                    onCreate = { createPlaylistListener?.onAction() },
+                                    accent = accent, text = text, muted = muted, surface = surface, raised = raised
+                                )
+                            } else {
+                                PlaylistDetailScreen(
+                                    Modifier.weight(1f).fillMaxWidth(),
+                                    playlistName,
+                                    openedPlaylistTracks,
+                                    onBack = { closePlaylistDetails() },
+                                    onPlayAll = { tracks -> if (tracks.isNotEmpty()) queueListener?.onQueue(tracks, 0) },
+                                    onPlay = { track -> queueListener?.onQueue(openedPlaylistTracks, openedPlaylistTracks.indexOf(track).coerceAtLeast(0)) },
+                                    onLike = ::toggleLike,
+                                    onAdd = { addListener?.onTrack(it) },
+                                    liked = liked,
+                                    accent = accent, text = text, muted = muted, surface = surface, raised = raised
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -401,6 +425,54 @@ private fun PlaylistScreen(
                         Icon(Icons.Default.ChevronRight, null, tint = muted)
                     }
                     Spacer(Modifier.height(8.dp))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistDetailScreen(
+    modifier: Modifier,
+    name: String,
+    tracks: List<VeluneTrack>,
+    onBack: () -> Unit,
+    onPlayAll: (List<VeluneTrack>) -> Unit,
+    onPlay: (VeluneTrack) -> Unit,
+    onLike: (VeluneTrack) -> Unit,
+    onAdd: (VeluneTrack) -> Unit,
+    liked: List<VeluneTrack>,
+    accent: Color, text: Color, muted: Color, surface: Color, raised: Color
+) {
+    Column(modifier) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back", tint = text) }
+            Column(Modifier.weight(1f)) {
+                Text(name, color = text, fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text("${tracks.size} songs", color = muted, fontSize = 12.sp)
+            }
+            FilledIconButton(
+                onClick = { onPlayAll(tracks) },
+                enabled = tracks.isNotEmpty(),
+                colors = IconButtonDefaults.filledIconButtonColors(containerColor = accent, contentColor = Color.White)
+            ) { Icon(Icons.Default.PlayArrow, "Play playlist") }
+        }
+        Spacer(Modifier.height(12.dp))
+        if (tracks.isEmpty()) {
+            Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
+                EmptyMessage("This playlist is empty. Add songs from Search or Home.", muted, surface)
+            }
+        } else {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                itemsIndexed(tracks, key = { index, track -> track.id + "_" + index }) { _, track ->
+                    TrackRow(
+                        track = track,
+                        liked = liked.any { it.id == track.id },
+                        onPlay = onPlay,
+                        onLike = onLike,
+                        onAdd = onAdd,
+                        text = text, muted = muted, surface = surface, raised = raised, accent = accent
+                    )
                 }
             }
         }
