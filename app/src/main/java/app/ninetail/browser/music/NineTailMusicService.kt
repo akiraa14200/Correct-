@@ -208,7 +208,6 @@ class NineTailMusicService : MediaSessionService() {
                 if (player.currentMediaItem == null) showPlaybackError("Choose a song before pressing play.")
                 else if (player.isPlaying) player.pause() else player.play()
             }
-            ACTION_QUERY_STATE -> publishPlaybackState()
             ACTION_STOP -> {
                 if (::player.isInitialized) player.stop()
                 stopSelf()
@@ -320,6 +319,15 @@ class NineTailMusicService : MediaSessionService() {
         val id = item?.optString("id")?.takeIf { !it.isNullOrBlank() }
             ?: player.currentMediaItem?.mediaId.orEmpty()
         val buffering = pending || (player.playWhenReady && player.playbackState == Player.STATE_BUFFERING)
+        getSharedPreferences(STATE_PREFS, MODE_PRIVATE).edit()
+            .putString(EXTRA_TRACK_ID, id)
+            .putString(EXTRA_TITLE, title)
+            .putString(EXTRA_ARTIST, artist)
+            .putString(EXTRA_ARTWORK, artwork)
+            .putBoolean(EXTRA_IS_PLAYING, player.isPlaying)
+            .putBoolean(EXTRA_PENDING, buffering)
+            .putString(EXTRA_ERROR, error.orEmpty())
+            .apply()
         sendBroadcast(Intent(ACTION_STATE_CHANGED).setPackage(packageName).apply {
             putExtra(EXTRA_TRACK_ID, id)
             putExtra(EXTRA_TITLE, title)
@@ -754,7 +762,7 @@ class NineTailMusicService : MediaSessionService() {
         const val ACTION_TOGGLE = "app.ninetail.music.TOGGLE"
         const val ACTION_STOP = "app.ninetail.music.STOP"
         const val ACTION_STATE_CHANGED = "app.ninetail.music.STATE_CHANGED"
-        const val ACTION_QUERY_STATE = "app.ninetail.music.QUERY_STATE"
+        const val STATE_PREFS = "nine_tail_music_state"
         const val EXTRA_QUEUE = "queue_json"
         const val EXTRA_INDEX = "queue_index"
         const val EXTRA_TRACK_ID = "track_id"
