@@ -3,6 +3,8 @@ package app.ninetail.browser;
 import androidx.activity.ComponentActivity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.BroadcastReceiver;
+import android.content.IntentFilter;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -88,6 +90,26 @@ public final class BrowserActivity extends ComponentActivity {
     private int previousRequestedOrientation = android.content.pm.ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED;
     private boolean fullscreenOrientationSaved;
     private boolean musicPanelExpanded;
+    private VeluneMusicPanelView musicPanel;
+    private final BroadcastReceiver musicStateReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (musicPanel == null || intent == null) return;
+            String title = intent.getStringExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_TITLE);
+            if (title != null && !title.isEmpty()) {
+                musicPanel.updateCurrentTrack(new VeluneTrack(
+                    intent.getStringExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_TRACK_ID),
+                    title,
+                    intent.getStringExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_ARTIST),
+                    intent.getStringExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_ARTWORK),
+                    "SONG"
+                ));
+            }
+            musicPanel.updatePlaybackPending(intent.getBooleanExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_PENDING, false));
+            musicPanel.updatePlaying(intent.getBooleanExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_IS_PLAYING, false));
+            String error = intent.getStringExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_ERROR);
+            if (error != null && !error.isEmpty()) musicPanel.updatePlaybackError(error);
+        }
+    };
     private List<VeluneMusicSearch.Item> lastMusicResults = new ArrayList<>();
     private static final String MUSIC_PREFS = "nine_tail_music";
     private static final String LIKED_KEY = "liked_tracks_v1";
@@ -106,6 +128,20 @@ public final class BrowserActivity extends ComponentActivity {
             this.name = name;
             this.url = url;
         }
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        IntentFilter filter = new IntentFilter(app.ninetail.browser.music.NineTailMusicService.ACTION_STATE_CHANGED);
+        if (Build.VERSION.SDK_INT >= 33) registerReceiver(musicStateReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+        else registerReceiver(musicStateReceiver, filter);
+    }
+
+    @Override
+    protected void onStop() {
+        try { unregisterReceiver(musicStateReceiver); } catch (IllegalArgumentException ignored) { }
+        super.onStop();
     }
 
     @Override
@@ -566,16 +602,19 @@ public final class BrowserActivity extends ComponentActivity {
         View existing = content.findViewWithTag("nine_tail_music_panel");
         if (existing != null) {
             content.removeView(existing);
+            musicPanel = null;
             musicPanelExpanded = false;
             return;
         }
 
         VeluneMusicPanelView panel = new VeluneMusicPanelView(this);
+        musicPanel = panel;
         panel.setTag("nine_tail_music_panel");
         panel.updateLiked(readLikedTracks());
         panel.updatePlaylists(readPlaylistNames());
         panel.setCloseListener( () -> {
             content.removeView(panel);
+            if (musicPanel == panel) musicPanel = null;
             musicPanelExpanded = false;
         });
         panel.setSearchListener( term -> {
@@ -583,9 +622,13 @@ public final class BrowserActivity extends ComponentActivity {
             executor.execute(() -> {
                 try {
                     List<VeluneMusicSearch.Item> found = VeluneMusicSearch.search(term);
-                    lastMusicResults = found;
+                    List<VeluneMusicSearch.Item> playable = new ArrayList<>();
+                    for (VeluneMusicSearch.Item item : found) {
+                        if ("SONG".equalsIgnoreCase(item.kind) && item.id != null && !item.id.trim().isEmpty()) playable.add(item);
+                    }
+                    lastMusicResults = playable;
                     List<VeluneTrack> display = new ArrayList<>();
-                    for (VeluneMusicSearch.Item item : found) display.add(toVeluneTrack(item));
+                    for (VeluneMusicSearch.Item item : playable) display.add(toVeluneTrack(item));
                     mainHandler.post(() -> {
                         if (!isFinishing() && panel.getParent() != null) panel.updateResults(display);
                     });
@@ -617,7 +660,8 @@ public final class BrowserActivity extends ComponentActivity {
                 startMusicPlayback(one, 0);
             }
             panel.updateCurrentTrack(track);
-            panel.updatePlaying(true);
+            panel.updatePlaybackPending(true);
+            panel.updatePlaying(false);
         });
         panel.setLikeListener( track -> {
             VeluneMusicSearch.Item item = new VeluneMusicSearch.Item(
@@ -645,9 +689,9 @@ public final class BrowserActivity extends ComponentActivity {
         panel.setNextListener(() -> sendMusicAction(app.ninetail.browser.music.NineTailMusicService.ACTION_NEXT));
         panel.setPreviousListener(() -> sendMusicAction(app.ninetail.browser.music.NineTailMusicService.ACTION_PREVIOUS));
 
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1, dp(720),
-            Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL);
-        params.setMargins(dp(10), 0, dp(10), dp(90));
+        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1, -1,
+            Gravity.CENTER);
+        params.setMargins(dp(8), dp(8), dp(8), dp(8));
         content.addView(panel, params);
         musicPanelExpanded = true;
     }
