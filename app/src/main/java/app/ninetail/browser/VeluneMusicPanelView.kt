@@ -317,7 +317,7 @@ private fun SearchContent(
     onAdd: (VeluneTrack) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    Column(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+    Column(Modifier.fillMaxWidth()) {
         OutlinedTextField(
             value = query,
             onValueChange = { query = it },
@@ -359,7 +359,7 @@ private fun PlaylistContent(
     onOpen: (String) -> Unit,
     onCreate: () -> Unit
 ) {
-    Column(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+    Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Your playlists", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             TextButton(onClick = onCreate) {
