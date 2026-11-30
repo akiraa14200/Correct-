@@ -554,7 +554,7 @@ public final class BrowserActivity extends ComponentActivity {
                     return true;
                 case MotionEvent.ACTION_UP:
                     if (!musicDragging) {
-                        startActivity(new Intent(this, com.nikhil.yt.MainActivity.class));
+                        toggleMusicPanel();
                     }
                     return true;
             }
@@ -634,6 +634,7 @@ public final class BrowserActivity extends ComponentActivity {
             panel.updatePlaylists(readPlaylistNames());
         });
         panel.setPlaylistListener(name -> showPlaylistTracks(name));
+        panel.setCreatePlaylistListener(() -> createPlaylistForPanel(panel));
         panel.setPlayPauseListener( () -> {
             Intent intent = new Intent(this, app.ninetail.browser.music.NineTailMusicService.class);
             intent.setAction(app.ninetail.browser.music.NineTailMusicService.ACTION_TOGGLE);
@@ -770,6 +771,28 @@ public final class BrowserActivity extends ComponentActivity {
             .setNegativeButton("Close", null).setNeutralButton("New playlist", null).create();
         dialog.setOnShowListener(d -> dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> createPlaylist()));
         dialog.show();
+    }
+
+    private void createPlaylistForPanel(VeluneMusicPanelView panel) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("Playlist name");
+        new AlertDialog.Builder(this).setTitle("Create playlist").setView(input)
+            .setNegativeButton("Cancel", null).setPositiveButton("Create", (d, which) -> {
+                String name = input.getText().toString().trim();
+                if (name.isEmpty()) return;
+                JSONArray names = readMusicArray(PLAYLISTS_KEY);
+                for (int i = 0; i < names.length(); i++) {
+                    if (name.equalsIgnoreCase(names.optString(i))) {
+                        Toast.makeText(this, "Playlist already exists.", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                }
+                names.put(name);
+                getSharedPreferences(MUSIC_PREFS, MODE_PRIVATE).edit()
+                    .putString(PLAYLISTS_KEY, names.toString()).putString("playlist_" + name, "[]").apply();
+                panel.updatePlaylists(readPlaylistNames());
+            }).show();
     }
 
     private void createPlaylist() {
