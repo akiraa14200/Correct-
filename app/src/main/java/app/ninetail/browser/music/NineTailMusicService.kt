@@ -191,6 +191,7 @@ class NineTailMusicService : MediaSessionService() {
                     playedIndices.add(queueIndex)
                     shuffleEnabled = false
                 }
+                persistQueue()
                 if (synchronized(queue) { queue.isEmpty() }) showPlaybackError("No playable songs were found in this queue.")
                 else playCurrent()
             }
@@ -205,8 +206,11 @@ class NineTailMusicService : MediaSessionService() {
                 publishPlaybackState()
             }
             ACTION_TOGGLE -> if (::player.isInitialized) {
-                if (player.currentMediaItem == null) showPlaybackError("Choose a song before pressing play.")
-                else if (player.isPlaying) player.pause() else player.play()
+                if (player.currentMediaItem == null) {
+                    restoreQueueIfNeeded()
+                    if (synchronized(queue) { queue.isNotEmpty() }) playCurrent()
+                    else showPlaybackError("Choose a song before pressing play.")
+                } else if (player.isPlaying) player.pause() else player.play()
             }
             ACTION_STOP -> {
                 if (::player.isInitialized) player.stop()
@@ -232,6 +236,7 @@ class NineTailMusicService : MediaSessionService() {
             playedIndices.add(next)
             if (playedIndices.size > 100) playedIndices.removeAt(0)
         }
+        persistQueue()
         playCurrent()
     }
 
@@ -245,6 +250,7 @@ class NineTailMusicService : MediaSessionService() {
             } else null
         } ?: return
         synchronized(queue) { queueIndex = previous }
+        persistQueue()
         playCurrent()
     }
 
@@ -254,7 +260,7 @@ class NineTailMusicService : MediaSessionService() {
         } ?: return
         val videoId = item.optString("id")
         if (videoId.isBlank()) {
-            showPlaybackError("This result has no playable video ID")
+            showPlaybackError("This result has no playable video ID", item)
             return
         }
 
@@ -295,16 +301,43 @@ class NineTailMusicService : MediaSessionService() {
                             player.pause()
                             player.clearMediaItems()
                         }
-                        showPlaybackError(failure.message ?: "No supported audio stream was returned")
+                        showPlaybackError(failure.message ?: "No supported audio stream was returned", item)
                     }
                 }
             }
         }
     }
 
-    private fun showPlaybackError(message: String) {
-        publishPlaybackState(error = message)
+    private fun showPlaybackError(message: String, item: JSONObject? = null) {
+        publishPlaybackState(error = message, item = item)
         Toast.makeText(this, "Couldn't play this track: $message", Toast.LENGTH_LONG).show()
+    }
+
+    private fun persistQueue() {
+        val snapshot = synchronized(queue) {
+            val copy = JSONArray()
+            queue.forEach { copy.put(JSONObject(it.toString())) }
+            copy to queueIndex
+        }
+        getSharedPreferences(STATE_PREFS, MODE_PRIVATE).edit()
+            .putString(EXTRA_QUEUE, snapshot.first.toString())
+            .putInt(EXTRA_INDEX, snapshot.second)
+            .apply()
+    }
+
+    private fun restoreQueueIfNeeded() {
+        if (synchronized(queue) { queue.isNotEmpty() }) return
+        val prefs = getSharedPreferences(STATE_PREFS, MODE_PRIVATE)
+        val saved = runCatching { JSONArray(prefs.getString(EXTRA_QUEUE, "[]") ?: "[]") }
+            .getOrDefault(JSONArray())
+        synchronized(queue) {
+            if (queue.isEmpty()) {
+                for (i in 0 until saved.length()) saved.optJSONObject(i)?.let { queue.add(JSONObject(it.toString())) }
+                queueIndex = prefs.getInt(EXTRA_INDEX, 0).coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+                playedIndices.clear()
+                if (queue.isNotEmpty()) playedIndices.add(queueIndex)
+            }
+        }
     }
 
     private fun publishPlaybackState(error: String? = null, pending: Boolean = false, item: JSONObject? = null) {
