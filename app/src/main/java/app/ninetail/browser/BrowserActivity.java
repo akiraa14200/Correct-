@@ -692,7 +692,21 @@ public final class BrowserActivity extends ComponentActivity {
         params.setMargins(dp(8), dp(8), dp(8), dp(8));
         content.addView(panel, params);
         musicPanelExpanded = true;
-        sendMusicAction(app.ninetail.browser.music.NineTailMusicService.ACTION_QUERY_STATE);
+        SharedPreferences playbackState = getSharedPreferences(app.ninetail.browser.music.NineTailMusicService.STATE_PREFS, MODE_PRIVATE);
+        String savedTitle = playbackState.getString(app.ninetail.browser.music.NineTailMusicService.EXTRA_TITLE, "");
+        if (savedTitle != null && !savedTitle.isEmpty()) {
+            panel.updateCurrentTrack(new VeluneTrack(
+                playbackState.getString(app.ninetail.browser.music.NineTailMusicService.EXTRA_TRACK_ID, ""),
+                savedTitle,
+                playbackState.getString(app.ninetail.browser.music.NineTailMusicService.EXTRA_ARTIST, ""),
+                playbackState.getString(app.ninetail.browser.music.NineTailMusicService.EXTRA_ARTWORK, ""),
+                "SONG"
+            ));
+            panel.updatePlaying(playbackState.getBoolean(app.ninetail.browser.music.NineTailMusicService.EXTRA_IS_PLAYING, false));
+            panel.updatePlaybackPending(playbackState.getBoolean(app.ninetail.browser.music.NineTailMusicService.EXTRA_PENDING, false));
+            String savedError = playbackState.getString(app.ninetail.browser.music.NineTailMusicService.EXTRA_ERROR, "");
+            if (savedError != null && !savedError.isEmpty()) panel.updatePlaybackError(savedError);
+        }
     }
 
     private void sendMusicAction(String action) {
