@@ -17,6 +17,7 @@ import com.nikhil.yt.innertube.models.SongItem
 import com.nikhil.yt.db.MusicDatabase
 import com.nikhil.yt.db.entities.PlaylistEntity
 import com.nikhil.yt.extensions.toMediaMetadata
+import com.nikhil.yt.extensions.toMediaItem
 import dagger.hilt.android.EntryPointAccessors
 import dagger.hilt.EntryPoint
 import dagger.hilt.InstallIn
@@ -187,6 +188,7 @@ object NineTailVeluneBridge {
             try {
                 val db = database(context)
                 val liked = db.likedSongsByCreateDateAsc().first().map { song ->
+                    mediaItems[song.id] = song.toMediaItem()
                     VeluneTrack(
                         song.id,
                         song.title,
@@ -268,6 +270,38 @@ object NineTailVeluneBridge {
                 onChanged.run()
             } catch (error: Throwable) {
                 onError.accept(error.message ?: "Could not add this song to the playlist.")
+            }
+        }
+    }
+
+
+    @JvmStatic
+    fun loadPlaylistTracks(
+        context: Context,
+        playlistName: String,
+        onResult: Consumer<List<VeluneTrack>>,
+        onError: Consumer<String>
+    ) {
+        scope.launch {
+            try {
+                val db = database(context)
+                val playlist = db.playlistsByNameAsc().first()
+                    .firstOrNull { it.playlist.name == playlistName }
+                    ?: throw IllegalStateException("Playlist not found.")
+                val tracks = db.playlistSongs(playlist.id).first().map { entry ->
+                    val song = entry.song
+                    mediaItems[song.id] = song.toMediaItem()
+                    VeluneTrack(
+                        song.id,
+                        song.title,
+                        song.artists.joinToString(" • ") { it.name },
+                        song.thumbnailUrl.orEmpty(),
+                        "SONG"
+                    )
+                }
+                onResult.accept(tracks)
+            } catch (error: Throwable) {
+                onError.accept(error.message ?: "Could not load this playlist.")
             }
         }
     }
