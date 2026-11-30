@@ -15,12 +15,10 @@ val veluneKotlinSources = layout.buildDirectory.dir("generated/velune-kotlin")
 val prepareVeluneKotlinSources by tasks.registering(Copy::class) {
     from(rootProject.file("third_party/Velune/app/src/main/kotlin"))
     into(veluneKotlinSources)
-    exclude(
-        "com/nikhil/yt/App.kt",
-        // These customized host copies must not be compiled again from upstream.
-        "com/nikhil/yt/utils/StreamClientUtils.kt",
-        "com/nikhil/yt/utils/YTPlayerUtils.kt"
-    )
+    // The host project does not provide replacements for Velune's stream utilities.
+    // Keep both upstream utilities in this module; only exclude Velune's Application,
+    // because the host app supplies its own Hilt application subclass.
+    exclude("com/nikhil/yt/App.kt")
 }
 
 android {
