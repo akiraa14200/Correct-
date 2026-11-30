@@ -289,7 +289,7 @@ private fun HomeContent(
     onLike: (VeluneTrack) -> Unit,
     onAdd: (VeluneTrack) -> Unit
 ) {
-    Column(Modifier.fillMaxWidth().weight(1f, fill = false)) {
+    Column(Modifier.fillMaxWidth()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("Made for your listening", fontSize = 16.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
             TextButton(onClick = onSearchOpen) { Text("Search") }
