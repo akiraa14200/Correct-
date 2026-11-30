@@ -889,23 +889,24 @@ public final class BrowserActivity extends ComponentActivity {
     }
 
     private void showPlaylistTracks(String name) {
-        JSONArray tracks = readMusicArray("playlist_" + name);
-        String[] labels = new String[tracks.length()];
-        for (int i = 0; i < tracks.length(); i++) {
-            JSONObject track = tracks.optJSONObject(i);
-            labels[i] = track == null ? "Unknown track" : track.optString("title", "Unknown track");
-        }
-        new AlertDialog.Builder(this).setTitle(name).setItems(labels, (d, which) -> startSavedQueue(tracks, which))
-            .setNegativeButton("Close", null).setNeutralButton("Delete playlist", (d, w) -> {
-                JSONArray names = readMusicArray(PLAYLISTS_KEY);
-                JSONArray keep = new JSONArray();
-                for (int i = 0; i < names.length(); i++) {
-                    String existing = names.optString(i);
-                    if (!existing.equals(name)) keep.put(existing);
-                }
-                getSharedPreferences(MUSIC_PREFS, MODE_PRIVATE).edit()
-                    .putString(PLAYLISTS_KEY, keep.toString()).remove("playlist_" + name).apply();
-            }).show();
+        NineTailVeluneBridge.loadPlaylistTracks(this, name, tracks -> mainHandler.post(() -> {
+            if (tracks.isEmpty()) {
+                new AlertDialog.Builder(this).setTitle(name)
+                    .setMessage("This playlist is empty.")
+                    .setPositiveButton("OK", null).show();
+                return;
+            }
+            String[] labels = new String[tracks.size()];
+            for (int i = 0; i < tracks.size(); i++) {
+                VeluneTrack track = tracks.get(i);
+                labels[i] = track.getTitle() + " — " + track.getSubtitle();
+            }
+            new AlertDialog.Builder(this).setTitle(name).setItems(labels, (dialog, which) ->
+                startMusicPlayback(tracks, which)
+            ).setNegativeButton("Close", null).show();
+        }), error -> mainHandler.post(() ->
+            Toast.makeText(this, error, Toast.LENGTH_LONG).show()
+        ));
     }
 
     private void loadAddress() {
