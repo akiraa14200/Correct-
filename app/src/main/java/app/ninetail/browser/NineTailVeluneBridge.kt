@@ -117,35 +117,61 @@ object NineTailVeluneBridge {
         selectedIndex: Int,
         onError: Consumer<String>
     ) {
-        val items = tracks.mapNotNull { mediaItems[it.id] }
-        if (items.isEmpty()) {
-            onError.accept("Search for the song again before playing it.")
+        if (tracks.isEmpty()) {
+            onError.accept("There are no tracks to play.")
             return
         }
-        val targetId = tracks.getOrNull(selectedIndex)?.id
-        val startIndex = items.indexOfFirst { it.mediaId == targetId }.coerceAtLeast(0)
-        val appContext = context.applicationContext
-        val existing = controller
-        if (existing != null && controllerContext === appContext) {
-            startQueue(existing, items, startIndex, onError)
-            return
-        }
-
-        val token = SessionToken(appContext, ComponentName(appContext, MusicService::class.java))
-        val future = MediaController.Builder(appContext, token).buildAsync()
-        future.addListener({
+        scope.launch {
             try {
-                val connected = future.get()
-                controller = connected
-                controllerContext = appContext
-                connected.removeListener(playerListener)
-                connected.addListener(playerListener)
-                startQueue(connected, items, startIndex, onError)
-                publishState()
+                val db = database(context)
+                val now = LocalDateTime.now()
+                tracks.forEach { track ->
+                    val existing = db.getSongById(track.id)
+                    if (existing == null) {
+                        val source = songItems[track.id]
+                            ?: throw IllegalStateException("This song has expired from search. Search again and retry.")
+                        db.insert(source.toMediaMetadata()) { it.copy(inLibrary = now) }
+                    } else if (existing.song.inLibrary == null) {
+                        db.update(existing.song.copy(inLibrary = now))
+                    }
+                }
+
+                // Velune's MediaLibrarySession callback expects "song/{videoId}".
+                // A bare video ID is rejected by its onSetMediaItems implementation.
+                val items = tracks.mapNotNull { track ->
+                    db.getSongById(track.id)?.toMediaItem()?.buildUpon()
+                        ?.setMediaId("${MusicService.SONG}/${track.id}")
+                        ?.build()
+                }
+                if (items.isEmpty()) throw IllegalStateException("Couldn't prepare this queue for playback.")
+                val requestedId = tracks.getOrNull(selectedIndex)?.id
+                val startIndex = items.indexOfFirst {
+                    it.mediaId.endsWith("/" + requestedId)
+                }.coerceAtLeast(0)
+                val appContext = context.applicationContext
+                val existingController = controller
+                if (existingController != null && controllerContext === appContext && existingController.isConnected) {
+                    startQueue(existingController, items, startIndex, onError)
+                } else {
+                    val token = SessionToken(appContext, ComponentName(appContext, MusicService::class.java))
+                    val future = MediaController.Builder(appContext, token).buildAsync()
+                    future.addListener({
+                        try {
+                            val connected = future.get()
+                            controller = connected
+                            controllerContext = appContext
+                            connected.removeListener(playerListener)
+                            connected.addListener(playerListener)
+                            startQueue(connected, items, startIndex, onError)
+                        } catch (error: Throwable) {
+                            onError.accept(error.cause?.message ?: error.message ?: "Could not connect to the music player.")
+                        }
+                    }, MoreExecutors.directExecutor())
+                }
             } catch (error: Throwable) {
-                onError.accept(error.cause?.message ?: error.message ?: "Could not connect to the music player.")
+                onError.accept(error.message ?: "Could not prepare playback.")
             }
-        }, MoreExecutors.directExecutor())
+        }
     }
 
     private fun startQueue(
