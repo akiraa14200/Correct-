@@ -87,7 +87,7 @@ class VeluneMusicPanelView(context: Context) : AbstractComposeView(context) {
         val raised = Color(0xFF20232A)
         val text = Color(0xFFF4F2ED)
         val muted = Color(0xFF999DA7)
-        val accent = Color(0xFFD8B56D)
+        val accent = Color(0xFFEF5350)
         val active = currentTrack
         val currentLiked = active != null && liked.any { it.id == active.id }
 
@@ -96,7 +96,7 @@ class VeluneMusicPanelView(context: Context) : AbstractComposeView(context) {
             surface = surface,
             surfaceVariant = raised,
             primary = accent,
-            onPrimary = Color(0xFF17140E),
+            onPrimary = Color(0xFFFFFFFF),
             onSurface = text,
             onSurfaceVariant = muted
         )) {
@@ -104,7 +104,7 @@ class VeluneMusicPanelView(context: Context) : AbstractComposeView(context) {
                 Modifier.fillMaxSize()
                     .clip(RoundedCornerShape(26.dp))
                     .background(bg)
-                    .padding(start = 18.dp, end = 18.dp, top = 12.dp, bottom = 10.dp)
+                    .padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 10.dp)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
