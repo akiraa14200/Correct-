@@ -87,7 +87,11 @@ class NineTailMusicService : MediaSessionService() {
             }.build()
     }
     private val queue = mutableListOf<JSONObject>()
+    private val playedIndices = mutableListOf<Int>()
     private var queueIndex = 0
+    private var shuffleEnabled = false
+    // 0 = off, 1 = repeat queue, 2 = repeat current track.
+    private var repeatMode = 0
     @Volatile private var requestToken = 0
 
     override fun onCreate() {
@@ -163,14 +167,7 @@ class NineTailMusicService : MediaSessionService() {
                 Log.i(TAG, "Media3 playback state=$playbackState isPlaying=${player.isPlaying}")
                 publishPlaybackState()
                 if (playbackState == Player.STATE_ENDED) {
-                    val hasNext = synchronized(queue) {
-                        when {
-                            queueIndex + 1 < queue.size -> { queueIndex++; true }
-                            player.repeatMode == Player.REPEAT_MODE_ALL && queue.isNotEmpty() -> { queueIndex = 0; true }
-                            else -> false
-                        }
-                    }
-                    if (hasNext) playCurrent()
+                    moveToNext()
                 }
             }
         })
@@ -190,31 +187,22 @@ class NineTailMusicService : MediaSessionService() {
                     for (i in 0 until parsed.length()) parsed.optJSONObject(i)?.let(queue::add)
                     queueIndex = intent.getIntExtra(EXTRA_INDEX, 0)
                         .coerceIn(0, (queue.size - 1).coerceAtLeast(0))
+                    playedIndices.clear()
+                    playedIndices.add(queueIndex)
+                    shuffleEnabled = false
                 }
                 if (synchronized(queue) { queue.isEmpty() }) showPlaybackError("No playable songs were found in this queue.")
                 else playCurrent()
             }
-            ACTION_NEXT -> synchronized(queue) {
-                if (queueIndex + 1 < queue.size) {
-                    queueIndex++
-                    playCurrent()
-                }
+            ACTION_NEXT -> moveToNext()
+            ACTION_PREVIOUS -> moveToPrevious()
+            ACTION_SHUFFLE -> {
+                synchronized(queue) { shuffleEnabled = !shuffleEnabled }
+                publishPlaybackState()
             }
-            ACTION_PREVIOUS -> synchronized(queue) {
-                if (queueIndex > 0) {
-                    queueIndex--
-                    playCurrent()
-                }
-            }
-            ACTION_SHUFFLE -> if (::player.isInitialized) {
-                player.shuffleModeEnabled = !player.shuffleModeEnabled
-            }
-            ACTION_REPEAT -> if (::player.isInitialized) {
-                player.repeatMode = when (player.repeatMode) {
-                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
-                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
-                    else -> Player.REPEAT_MODE_OFF
-                }
+            ACTION_REPEAT -> {
+                synchronized(queue) { repeatMode = (repeatMode + 1) % 3 }
+                publishPlaybackState()
             }
             ACTION_TOGGLE -> if (::player.isInitialized) {
                 if (player.currentMediaItem == null) showPlaybackError("Choose a song before pressing play.")
@@ -227,6 +215,38 @@ class NineTailMusicService : MediaSessionService() {
             }
         }
         return START_NOT_STICKY
+    }
+
+    private fun moveToNext() {
+        val next = synchronized(queue) {
+            when {
+                queue.isEmpty() -> null
+                repeatMode == 2 -> queueIndex
+                shuffleEnabled && queue.size > 1 -> queue.indices.filter { it != queueIndex }.random()
+                queueIndex + 1 < queue.size -> queueIndex + 1
+                repeatMode == 1 -> 0
+                else -> null
+            }
+        } ?: return
+        synchronized(queue) {
+            queueIndex = next
+            playedIndices.add(next)
+            if (playedIndices.size > 100) playedIndices.removeAt(0)
+        }
+        playCurrent()
+    }
+
+    private fun moveToPrevious() {
+        val previous = synchronized(queue) {
+            if (playedIndices.size > 1) {
+                playedIndices.removeAt(playedIndices.lastIndex)
+                playedIndices.last()
+            } else if (queueIndex > 0) {
+                queueIndex - 1
+            } else null
+        } ?: return
+        synchronized(queue) { queueIndex = previous }
+        playCurrent()
     }
 
     private fun playCurrent() {
