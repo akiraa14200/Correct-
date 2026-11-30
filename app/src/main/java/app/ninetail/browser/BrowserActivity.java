@@ -610,8 +610,7 @@ public final class BrowserActivity extends ComponentActivity {
         VeluneMusicPanelView panel = new VeluneMusicPanelView(this);
         musicPanel = panel;
         panel.setTag("nine_tail_music_panel");
-        panel.updateLiked(readLikedTracks());
-        panel.updatePlaylists(readPlaylistNames());
+        loadMusicLibrary(panel);
         NineTailVeluneBridge.setPlaybackListener(state -> mainHandler.post(() -> {
             if (musicPanel != panel) return;
             if (state.getTrack() != null) panel.updateCurrentTrack(state.getTrack());
@@ -652,20 +651,13 @@ public final class BrowserActivity extends ComponentActivity {
             panel.updateCurrentTrack(track);
             panel.updatePlaybackPending(true);
         });
-        panel.setLikeListener( track -> {
-            VeluneMusicSearch.Item item = new VeluneMusicSearch.Item(
-                track.getId(), track.getTitle(), track.getSubtitle(), track.getThumbnail(), track.getKind()
-            );
-            toggleLiked(item);
-            panel.updateLiked(readLikedTracks());
-        });
-        panel.setAddListener( track -> {
-            VeluneMusicSearch.Item item = new VeluneMusicSearch.Item(
-                track.getId(), track.getTitle(), track.getSubtitle(), track.getThumbnail(), track.getKind()
-            );
-            addToPlaylist(item);
-            panel.updatePlaylists(readPlaylistNames());
-        });
+        panel.setLikeListener(track ->
+            NineTailVeluneBridge.toggleLike(this, track,
+                () -> mainHandler.post(() -> loadMusicLibrary(panel)),
+                error -> mainHandler.post(() -> Toast.makeText(this, error, Toast.LENGTH_LONG).show())
+            )
+        );
+        panel.setAddListener(track -> addTrackToVelunePlaylist(track, panel));
         panel.setPlaylistListener(name -> showPlaylistTracks(name));
         panel.setCreatePlaylistListener(() -> createPlaylistForPanel(panel));
         panel.setPlayPauseListener(() ->
@@ -817,18 +809,39 @@ public final class BrowserActivity extends ComponentActivity {
             .setNegativeButton("Cancel", null).setPositiveButton("Create", (d, which) -> {
                 String name = input.getText().toString().trim();
                 if (name.isEmpty()) return;
-                JSONArray names = readMusicArray(PLAYLISTS_KEY);
-                for (int i = 0; i < names.length(); i++) {
-                    if (name.equalsIgnoreCase(names.optString(i))) {
-                        Toast.makeText(this, "Playlist already exists.", Toast.LENGTH_SHORT).show();
-                        return;
-                    }
-                }
-                names.put(name);
-                getSharedPreferences(MUSIC_PREFS, MODE_PRIVATE).edit()
-                    .putString(PLAYLISTS_KEY, names.toString()).putString("playlist_" + name, "[]").apply();
-                panel.updatePlaylists(readPlaylistNames());
+                NineTailVeluneBridge.createPlaylist(this, name,
+                    () -> mainHandler.post(() -> loadMusicLibrary(panel)),
+                    error -> mainHandler.post(() -> Toast.makeText(this, error, Toast.LENGTH_LONG).show())
+                );
             }).show();
+    }
+
+    private void loadMusicLibrary(VeluneMusicPanelView panel) {
+        NineTailVeluneBridge.loadLibrary(this,
+            liked -> mainHandler.post(() -> { if (musicPanel == panel) panel.updateLiked(liked); }),
+            playlists -> mainHandler.post(() -> { if (musicPanel == panel) panel.updatePlaylists(playlists); }),
+            error -> mainHandler.post(() -> Toast.makeText(this, error, Toast.LENGTH_SHORT).show())
+        );
+    }
+
+    private void addTrackToVelunePlaylist(VeluneTrack track, VeluneMusicPanelView panel) {
+        NineTailVeluneBridge.loadLibrary(this,
+            ignored -> { },
+            names -> mainHandler.post(() -> {
+                if (names.isEmpty()) {
+                    createPlaylistForPanel(panel);
+                    return;
+                }
+                String[] labels = names.toArray(new String[0]);
+                new AlertDialog.Builder(this).setTitle("Add to playlist").setItems(labels, (dialog, which) ->
+                    NineTailVeluneBridge.addToPlaylist(this, labels[which], track,
+                        () -> mainHandler.post(() -> loadMusicLibrary(panel)),
+                        error -> mainHandler.post(() -> Toast.makeText(this, error, Toast.LENGTH_LONG).show())
+                    )
+                ).show();
+            }),
+            error -> mainHandler.post(() -> Toast.makeText(this, error, Toast.LENGTH_SHORT).show())
+        );
     }
 
     private void createPlaylist() {
