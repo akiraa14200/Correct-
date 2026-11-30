@@ -9,6 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
+import androidx.media3.common.Player
 import com.google.common.util.concurrent.MoreExecutors
 import com.nikhil.yt.extensions.toMediaItem
 import com.nikhil.yt.innertube.YouTube
@@ -21,6 +22,12 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.ConcurrentHashMap
 import java.util.function.Consumer
 
+data class NineTailPlaybackState(
+    val track: VeluneTrack?,
+    val isPlaying: Boolean,
+    val isBuffering: Boolean
+)
+
 /**
  * Uses Velune's own InnerTube client/auth state, SongItem conversion and MediaLibraryService.
  * No duplicate client version, cookie, visitor-data or PoToken is created here.
@@ -30,6 +37,37 @@ object NineTailVeluneBridge {
     private val mediaItems = ConcurrentHashMap<String, androidx.media3.common.MediaItem>()
     @Volatile private var controller: MediaController? = null
     @Volatile private var controllerContext: Context? = null
+    @Volatile private var playbackListener: Consumer<NineTailPlaybackState>? = null
+
+    private val playerListener = object : Player.Listener {
+        override fun onIsPlayingChanged(isPlaying: Boolean) = publishState()
+        override fun onPlaybackStateChanged(playbackState: Int) = publishState()
+        override fun onMediaItemTransition(mediaItem: androidx.media3.common.MediaItem?, reason: Int) = publishState()
+    }
+
+    @JvmStatic
+    fun setPlaybackListener(listener: Consumer<NineTailPlaybackState>?) {
+        playbackListener = listener
+        publishState()
+    }
+
+    private fun publishState() {
+        val player = controller ?: return
+        val item = player.currentMediaItem
+        val metadata = item?.mediaMetadata
+        val track = if (item == null) null else VeluneTrack(
+            item.mediaId,
+            metadata?.title?.toString().orEmpty(),
+            metadata?.artist?.toString() ?: metadata?.subtitle?.toString().orEmpty(),
+            metadata?.artworkUri?.toString().orEmpty(),
+            "SONG"
+        )
+        playbackListener?.accept(NineTailPlaybackState(
+            track,
+            player.isPlaying,
+            player.playbackState == Player.STATE_BUFFERING
+        ))
+    }
 
     @JvmStatic
     fun search(
@@ -88,7 +126,10 @@ object NineTailVeluneBridge {
                 val connected = future.get()
                 controller = connected
                 controllerContext = appContext
+                connected.removeListener(playerListener)
+                connected.addListener(playerListener)
                 startQueue(connected, items, startIndex, onError)
+                publishState()
             } catch (error: Throwable) {
                 onError.accept(error.cause?.message ?: error.message ?: "Could not connect to the music player.")
             }
@@ -105,6 +146,7 @@ object NineTailVeluneBridge {
             player.setMediaItems(items, startIndex, 0L)
             player.prepare()
             player.play()
+            publishState()
         } catch (error: Throwable) {
             onError.accept(error.message ?: "Could not start playback.")
         }
