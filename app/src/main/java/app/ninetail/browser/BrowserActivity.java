@@ -110,7 +110,7 @@ public final class BrowserActivity extends ComponentActivity {
             if (error != null && !error.isEmpty()) musicPanel.updatePlaybackError(error);
         }
     };
-    private List<VeluneMusicSearch.Item> lastMusicResults = new ArrayList<>();
+    private List<VeluneTrack> lastMusicResults = new ArrayList<>();
     private static final String MUSIC_PREFS = "nine_tail_music";
     private static final String LIKED_KEY = "liked_tracks_v1";
     private static final String PLAYLISTS_KEY = "playlists_v1";
@@ -617,48 +617,29 @@ public final class BrowserActivity extends ComponentActivity {
             if (musicPanel == panel) musicPanel = null;
             musicPanelExpanded = false;
         });
-        panel.setSearchListener( term -> {
+        panel.setSearchListener(term -> {
             panel.updateLoading(true);
-            executor.execute(() -> {
-                try {
-                    List<VeluneMusicSearch.Item> found = VeluneMusicSearch.search(term);
-                    List<VeluneMusicSearch.Item> playable = new ArrayList<>();
-                    for (VeluneMusicSearch.Item item : found) {
-                        if ("SONG".equalsIgnoreCase(item.kind) && item.id != null && !item.id.trim().isEmpty()) playable.add(item);
+            NineTailVeluneBridge.search(this, term,
+                display -> mainHandler.post(() -> {
+                    if (!isFinishing() && panel.getParent() != null) {
+                        lastMusicResults = new ArrayList<>(display);
+                        panel.updateResults(display);
                     }
-                    lastMusicResults = playable;
-                    List<VeluneTrack> display = new ArrayList<>();
-                    for (VeluneMusicSearch.Item item : playable) display.add(toVeluneTrack(item));
-                    mainHandler.post(() -> {
-                        if (!isFinishing() && panel.getParent() != null) panel.updateResults(display);
-                    });
-                } catch (Exception error) {
-                    String message = error.getMessage();
-                    if (message == null || message.trim().isEmpty()) message = error.getClass().getSimpleName();
-                    final String detail = message;
-                    mainHandler.post(() -> {
-                        if (!isFinishing() && panel.getParent() != null) {
-                            panel.setError("Search failed: " + detail);
-                        }
-                    });
-                }
-            });
+                }),
+                detail -> mainHandler.post(() -> {
+                    if (!isFinishing() && panel.getParent() != null) {
+                        panel.setError("Search failed: " + detail);
+                    }
+                })
+            );
         });
-        panel.setPlayListener( track -> {
+        panel.setPlayListener(track -> {
             int index = -1;
             for (int i = 0; i < lastMusicResults.size(); i++) {
-                if (lastMusicResults.get(i).id.equals(track.getId())) { index = i; break; }
+                if (lastMusicResults.get(i).getId().equals(track.getId())) { index = i; break; }
             }
-            if (index >= 0) {
-                startMusicPlayback(lastMusicResults, index);
-            } else {
-                VeluneMusicSearch.Item item = new VeluneMusicSearch.Item(
-                    track.getId(), track.getTitle(), track.getSubtitle(), track.getThumbnail(), track.getKind()
-                );
-                List<VeluneMusicSearch.Item> one = new ArrayList<>();
-                one.add(item);
-                startMusicPlayback(one, 0);
-            }
+            if (index >= 0) startMusicPlayback(lastMusicResults, index);
+            else startMusicPlayback(java.util.Collections.singletonList(track), 0);
             panel.updateCurrentTrack(track);
         });
         panel.setLikeListener( track -> {
@@ -677,15 +658,15 @@ public final class BrowserActivity extends ComponentActivity {
         });
         panel.setPlaylistListener(name -> showPlaylistTracks(name));
         panel.setCreatePlaylistListener(() -> createPlaylistForPanel(panel));
-        panel.setPlayPauseListener( () -> {
-            Intent intent = new Intent(this, app.ninetail.browser.music.NineTailMusicService.class);
-            intent.setAction(app.ninetail.browser.music.NineTailMusicService.ACTION_TOGGLE);
-            if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent); else startService(intent);
-        });
-        panel.setShuffleListener(() -> sendMusicAction(app.ninetail.browser.music.NineTailMusicService.ACTION_SHUFFLE));
-        panel.setRepeatListener(() -> sendMusicAction(app.ninetail.browser.music.NineTailMusicService.ACTION_REPEAT));
-        panel.setNextListener(() -> sendMusicAction(app.ninetail.browser.music.NineTailMusicService.ACTION_NEXT));
-        panel.setPreviousListener(() -> sendMusicAction(app.ninetail.browser.music.NineTailMusicService.ACTION_PREVIOUS));
+        panel.setPlayPauseListener(() ->
+            NineTailVeluneBridge.toggle(this, error ->
+                mainHandler.post(() -> { if (musicPanel == panel) panel.updatePlaybackError(error); })
+            )
+        );
+        panel.setShuffleListener(NineTailVeluneBridge::shuffle);
+        panel.setRepeatListener(NineTailVeluneBridge::cycleRepeat);
+        panel.setNextListener(NineTailVeluneBridge::next);
+        panel.setPreviousListener(NineTailVeluneBridge::previous);
 
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(-1, -1,
             Gravity.CENTER);
@@ -745,22 +726,10 @@ public final class BrowserActivity extends ComponentActivity {
         return json;
     }
 
-    private void startMusicPlayback(List<VeluneMusicSearch.Item> items, int selectedIndex) {
-        JSONArray queue = new JSONArray();
-        int target = 0;
-        for (int i = 0; i < items.size(); i++) {
-            VeluneMusicSearch.Item item = items.get(i);
-            if (!"SONG".equals(item.kind)) continue;
-            if (i == selectedIndex) target = queue.length();
-            queue.put(musicItemJson(item));
-        }
-        if (queue.length() == 0) return;
-        Intent intent = new Intent(this, app.ninetail.browser.music.NineTailMusicService.class);
-        intent.setAction(app.ninetail.browser.music.NineTailMusicService.ACTION_PLAY_QUEUE);
-        intent.putExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_QUEUE, queue.toString());
-        intent.putExtra(app.ninetail.browser.music.NineTailMusicService.EXTRA_INDEX, target);
-        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent); else startService(intent);
-        Toast.makeText(this, "Starting online playback…", Toast.LENGTH_SHORT).show();
+    private void startMusicPlayback(List<VeluneTrack> items, int selectedIndex) {
+        NineTailVeluneBridge.play(this, items, selectedIndex, error ->
+            mainHandler.post(() -> Toast.makeText(this, "Playback error: " + error, Toast.LENGTH_LONG).show())
+        );
     }
 
     private JSONArray readMusicArray(String key) {
